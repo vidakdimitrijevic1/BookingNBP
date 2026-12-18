@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { RedisModule } from './redis/redis.module';
 import { Neo4jModule } from './neo4j/neo4j.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { AuthModule } from './auth/auth.module';
 
 @Module({
   imports: [
@@ -12,6 +13,7 @@ import { InventoryModule } from './inventory/inventory.module';
     RedisModule,
     Neo4jModule,
     InventoryModule,
+    AuthModule,
   ],
   controllers: [],
   providers: [],
