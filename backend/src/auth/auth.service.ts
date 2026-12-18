@@ -56,11 +56,7 @@ export class AuthService {
   }
 
   async verifyCredentials(login: string, password: string): Promise<DemoUser> {
-    const accounts = JSON.parse(
-      this.config.get<string>('DEMO_AUTH_ACCOUNTS') ?? '[]',
-    ) as DemoAccount[];
-
-    const account = accounts.find((item) => item.login === login);
+    const account = this.loadAccounts().find((item) => item.login === login);
 
     if (!account) {
       throw new UnauthorizedException('Pogrešan login ili lozinka.');
@@ -76,6 +72,48 @@ export class AuthService {
       throw new UnauthorizedException('Pogrešan login ili lozinka.');
     }
 
+    return this.toDemoUser(account);
+  }
+
+  async getCurrentUser(authorization?: string): Promise<DemoUser> {
+    const token = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
+
+    if (!token) {
+      throw new UnauthorizedException('Potreban je Bearer token.');
+    }
+
+    let payload: { sub?: unknown; exp?: unknown };
+
+    try {
+      payload = await this.jwt.verifyAsync<{ sub?: unknown; exp?: unknown }>(
+        token,
+        { algorithms: ['HS256'] },
+      );
+    } catch {
+      throw new UnauthorizedException('Token je nevažeći ili je istekao.');
+    }
+
+    if (typeof payload.sub !== 'string' || typeof payload.exp !== 'number') {
+      throw new UnauthorizedException('Token je nevažeći.');
+    }
+
+    const userId = payload.sub;
+    const account = this.loadAccounts().find((item) => item.id === userId);
+
+    if (!account) {
+      throw new UnauthorizedException('Demo nalog više nije dostupan.');
+    }
+
+    return this.toDemoUser(account);
+  }
+
+  private loadAccounts(): DemoAccount[] {
+    return JSON.parse(
+      this.config.get<string>('DEMO_AUTH_ACCOUNTS') ?? '[]',
+    ) as DemoAccount[];
+  }
+
+  private toDemoUser(account: DemoAccount): DemoUser {
     return {
       id: account.id,
       displayName: account.displayName,
