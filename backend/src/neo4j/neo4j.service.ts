@@ -27,32 +27,68 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
   }
 
   async findApartmentsNearAttraction(params: {
-  city: string;
-  amenity: string;
-  attraction: string;
-  maxDistance: number;
-}) {
-  const session = this.getDriver().session();
+  cityId: string;
+  attractionId: string;
+  maxMeters: number;
+  candidateIds: string[];
+}): Promise<Array<{
+  id: string;
+  attractionId: string;
+  distanceMeters: number;
+}>> {
+  const session = this.getDriver().session({
+    defaultAccessMode: neo4j.session.READ,
+  });
 
   try {
     const result = await session.run(
       `
-      MATCH (a:Apartment)-[:LOCATED_IN]->(:City {name: $city})
-      MATCH (a)-[:HAS_AMENITY]->(:Amenity {name: $amenity})
-      MATCH (a)-[r:NEAR]->(:Attraction {name: $attraction})
-      WHERE r.distanceMeters <= $maxDistance
-      RETURN a.id AS id, a.title AS title,
+      MATCH (city:City {id: $cityId})<-[:LOCATED_IN]-(a:Accommodation)
+      MATCH (a)-[r:NEAR]->(t:Attraction {id: $attractionId})-[:LOCATED_IN]->(city)
+      WHERE a.id IN $candidateIds
+        AND r.distanceMeters <= $maxMeters
+      RETURN a.id AS id, t.id AS attractionId,
              toFloat(r.distanceMeters) AS distanceMeters
-      ORDER BY distanceMeters
+      ORDER BY distanceMeters, id
       `,
       params,
     );
 
     return result.records.map((record) => ({
       id: record.get('id'),
-      title: record.get('title'),
+      attractionId: record.get('attractionId'),
       distanceMeters: record.get('distanceMeters'),
     }));
+  } finally {
+    await session.close();
+  }
+}
+
+  async filterApartmentsByAmenities(params: {
+  cityId: string;
+  candidateIds: string[];
+  amenityIds: string[];
+}): Promise<string[]> {
+  const amenityIds = [...new Set(params.amenityIds)];
+  const session = this.getDriver().session({
+    defaultAccessMode: neo4j.session.READ,
+  });
+
+  try {
+    const result = await session.run(
+      `
+      MATCH (a:Accommodation)-[:LOCATED_IN]->(:City {id: $cityId})
+      WHERE a.id IN $candidateIds
+      OPTIONAL MATCH (a)-[:HAS_AMENITY]->(amenity:Amenity)
+      WHERE amenity.id IN $amenityIds
+      WITH a, count(DISTINCT amenity.id) AS matchedCount
+      WHERE matchedCount = size($amenityIds)
+      RETURN a.id AS id
+      `,
+      { ...params, amenityIds },
+    );
+
+    return result.records.map((record) => record.get('id'));
   } finally {
     await session.close();
   }
