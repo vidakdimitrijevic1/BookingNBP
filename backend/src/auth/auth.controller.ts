@@ -8,11 +8,19 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiForbiddenResponse,
+  ApiOkResponse,
+  ApiTags,
+  ApiTooManyRequestsResponse,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { Role } from '../common/contracts';
+import { AuthUserDto, LoginResponseDto } from './auth-response.dto';
 import { AuthService } from './auth.service';
-import type { DemoUser } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import type { AuthenticatedRequest } from './jwt-auth.guard';
 import { LoginDto } from './login.dto';
@@ -27,17 +35,57 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @UseGuards(ThrottlerGuard)
-  login(
-    @Body() body: LoginDto,
-  ): Promise<{ accessToken: string; expiresAt: string; user: DemoUser }> {
+  @ApiOkResponse({
+    description: 'Uspešna prijava.',
+    type: LoginResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Neispravna ili nepoznata polja u zahtevu.',
+    schema: {
+      example: {
+        message: ['property extra should not exist'],
+        error: 'Bad Request',
+        statusCode: 400,
+      },
+    },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Pogrešan login ili lozinka.',
+    schema: {
+      example: {
+        message: 'Pogrešan login ili lozinka.',
+        error: 'Unauthorized',
+        statusCode: 401,
+      },
+    },
+  })
+  @ApiTooManyRequestsResponse({
+    description: 'Previše pokušaja prijave sa iste IP adrese.',
+  })
+  login(@Body() body: LoginDto): Promise<LoginResponseDto> {
     return this.authService.login(body.login.trim(), body.password);
   }
 
-  @ApiBearerAuth()
   @Get('me')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles([Role.GUEST, Role.HOST, Role.ADMIN])
-  me(@Req() request: AuthenticatedRequest): DemoUser {
+  @ApiBearerAuth()
+  @ApiOkResponse({
+    description: 'Podaci prijavljenog korisnika.',
+    type: AuthUserDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Token nedostaje, nevažeći je ili je istekao.',
+    schema: {
+      example: {
+        message: 'Potreban je Bearer token.',
+        error: 'Unauthorized',
+        statusCode: 401,
+      },
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Uloga nema pristup ruti.' })
+  me(@Req() request: AuthenticatedRequest): AuthUserDto {
     return request.user;
   }
 }
