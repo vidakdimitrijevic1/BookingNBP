@@ -3,15 +3,20 @@ import {
   Body,
   Controller,
   Get,
-  Headers,
   HttpCode,
   HttpStatus,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import type { DemoUser } from './auth.service';
+import { JwtAuthGuard } from './jwt-auth.guard';
+import type { AuthenticatedRequest } from './jwt-auth.guard';
+import { Role } from '../common/contracts';
+import { Roles } from './roles.decorator';
+import { RolesGuard } from './roles.guard';
 
 @Controller('auth')
 export class AuthController {
@@ -37,9 +42,10 @@ export class AuthController {
 
     return this.authService.login(login.trim(), password);
   }
-
   @Get('me')
-  me(@Headers('authorization') authorization?: string): Promise<DemoUser> {
-    return this.authService.getCurrentUser(authorization);
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles([Role.GUEST, Role.HOST, Role.ADMIN])
+  me(@Req() request: AuthenticatedRequest): DemoUser {
+    return request.user;
   }
 }
