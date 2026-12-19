@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -9,15 +8,18 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import { Role } from '../common/contracts';
 import { AuthService } from './auth.service';
 import type { DemoUser } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import type { AuthenticatedRequest } from './jwt-auth.guard';
-import { Role } from '../common/contracts';
+import { LoginDto } from './login.dto';
 import { Roles } from './roles.decorator';
 import { RolesGuard } from './roles.guard';
 
+@ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
@@ -26,22 +28,12 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(ThrottlerGuard)
   login(
-    @Body() body: { login?: unknown; password?: unknown } | undefined,
+    @Body() body: LoginDto,
   ): Promise<{ accessToken: string; expiresAt: string; user: DemoUser }> {
-    const login = body?.login;
-    const password = body?.password;
-
-    if (
-      typeof login !== 'string' ||
-      login.trim() === '' ||
-      typeof password !== 'string' ||
-      password === ''
-    ) {
-      throw new BadRequestException('Unesi login i lozinku.');
-    }
-
-    return this.authService.login(login.trim(), password);
+    return this.authService.login(body.login.trim(), body.password);
   }
+
+  @ApiBearerAuth()
   @Get('me')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles([Role.GUEST, Role.HOST, Role.ADMIN])
