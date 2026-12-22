@@ -1,4 +1,4 @@
-import type { UUID, DateRange } from '../common/contracts';
+import type { UUID, DateRange } from '../../common/contracts';
 
 export interface Block extends DateRange {
   id: UUID;
