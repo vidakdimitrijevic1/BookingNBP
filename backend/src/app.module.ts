@@ -5,6 +5,7 @@ import { Neo4jModule } from './neo4j/neo4j.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { AuthModule } from './auth/auth.module';
 import { CatalogModule } from './catalog/catalog.module';
+import { SearchModule } from './search/search.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { CatalogModule } from './catalog/catalog.module';
     InventoryModule,
     AuthModule,
     CatalogModule,
+    SearchModule,
   ],
   controllers: [],
   providers: [],
