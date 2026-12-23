@@ -4,6 +4,7 @@ import { RedisModule } from './redis/redis.module';
 import { Neo4jModule } from './neo4j/neo4j.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { AuthModule } from './auth/auth.module';
+import { CatalogModule } from './catalog/catalog.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { AuthModule } from './auth/auth.module';
     Neo4jModule,
     InventoryModule,
     AuthModule,
+    CatalogModule,
   ],
   controllers: [],
   providers: [],

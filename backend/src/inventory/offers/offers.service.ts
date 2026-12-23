@@ -3,7 +3,10 @@ import { RedisService } from '../../redis/redis.service';
 import { RedisKeys } from '../redis-keys';
 import type { Offer, Candidate, SearchQuery } from '../../common/contracts';
 
-import { FIND_INDEXED_CANDIDATES_SCRIPT } from './offers.scripts';
+import {
+  FIND_INDEXED_CANDIDATES_SCRIPT,
+  UPSERT_OFFER_SCRIPT,
+} from './offers.scripts';
 
 @Injectable()
 export class OffersService {
@@ -12,37 +15,23 @@ export class OffersService {
   async upsertOffer(offer: Offer): Promise<void> {
     const redis = this.redisService.getClient();
 
-    const itemKey = RedisKeys.item(offer.id);
-    const oldCityId = await redis.hget(itemKey, 'cityId');
-
-    const transaction = redis.multi();
-
-    if (oldCityId && oldCityId !== offer.cityId) {
-      transaction.srem(RedisKeys.city(oldCityId), offer.id);
-    }
-
-    transaction.hset(itemKey, {
-      id: offer.id,
-      cityId: offer.cityId,
-      hostId: offer.hostId,
-      name: offer.name,
-      priceCents: offer.priceCents,
-      capacity: offer.capacity,
-      zone: offer.zone,
-      version: offer.version,
-    });
-
-    transaction.sadd(RedisKeys.city(offer.cityId), offer.id);
-
-    transaction.zadd(RedisKeys.price, offer.priceCents, offer.id);
-
-    transaction.zadd(RedisKeys.capacity, offer.capacity, offer.id);
-
-    const results = await transaction.exec();
-
-    if (!results || results.some(([error]) => error)) {
-      throw new Error('Redis indexing failed');
-    }
+    await redis.eval(
+      UPSERT_OFFER_SCRIPT,
+      4,
+      RedisKeys.item(offer.id),
+      RedisKeys.city(offer.cityId),
+      RedisKeys.price,
+      RedisKeys.capacity,
+      offer.id,
+      offer.cityId,
+      offer.hostId,
+      offer.name,
+      offer.priceCents,
+      offer.capacity,
+      offer.zone,
+      offer.version,
+      RedisKeys.city(''),
+    );
   }
 
   async getOffer(id: string): Promise<Offer | null> {
