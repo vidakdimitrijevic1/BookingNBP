@@ -9,6 +9,7 @@ import { BookingInventoryService } from './bookings/booking-inventory.service';
 import { AuthModule } from '../auth/auth.module';
 import { BlocksController } from './blocks/blocks.controller';
 import { BookingsController } from './bookings/bookings.controller';
+import { CatalogStateService } from './catalog-state/catalog-state.service';
 
 @Module({
   imports: [RedisModule, AuthModule],
@@ -18,6 +19,7 @@ import { BookingsController } from './bookings/bookings.controller';
     AvailabilityService,
     BlocksService,
     BookingInventoryService,
+    CatalogStateService,
   ],
   controllers: [InventoryController, BlocksController, BookingsController],
   exports: [InventoryService],

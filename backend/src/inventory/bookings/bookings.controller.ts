@@ -25,7 +25,10 @@ import { Roles } from '../../auth/roles.decorator';
 import { BookingInventoryService } from './booking-inventory.service';
 import { CreateHoldDto, BookingListDto } from './booking.dto';
 
-import { requireIdempotencyKey, requireVersion } from '../http-headers';
+import {
+  requireIdempotencyKey,
+  requireVersion,
+} from '../../common/http-headers';
 
 @ApiTags('Bookings')
 @ApiBearerAuth()

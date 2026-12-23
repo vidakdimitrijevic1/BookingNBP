@@ -3,13 +3,18 @@ import {
   NotFoundException,
   UnprocessableEntityException,
   ServiceUnavailableException,
+  ConflictException,
 } from '@nestjs/common';
 
 import { ConfigService } from '@nestjs/config';
 import { RedisService } from '../../redis/redis.service';
 import { RedisKeys } from '../redis-keys';
 import { OffersService } from '../offers/offers.service';
-import { listStayNights } from '../../common/date-utils';
+import {
+  listStayNights,
+  listBookingHorizonNights,
+} from '../../common/date-utils';
+import { CatalogStateService } from '../catalog-state/catalog-state.service';
 
 import type {
   Candidate,
@@ -20,6 +25,7 @@ import type {
 import {
   READ_FREE_NIGHTS_SCRIPT,
   READ_NIGHT_MARKERS_SCRIPT,
+  CHECK_ACTIVE_NIGHTS_SCRIPT,
 } from './availability.scripts';
 
 @Injectable()
@@ -28,6 +34,7 @@ export class AvailabilityService {
     private readonly redisService: RedisService,
     private readonly configService: ConfigService,
     private readonly offersService: OffersService,
+    private readonly catalogStateService: CatalogStateService,
   ) {}
 
   private async readFreeNights(nightKeys: string[]): Promise<boolean[]> {
@@ -36,10 +43,12 @@ export class AvailabilityService {
     try {
       const result = (await redis.eval(
         READ_FREE_NIGHTS_SCRIPT,
-        nightKeys.length + 2,
+        nightKeys.length + 3,
+        RedisKeys.storeId,
         RedisKeys.catalogGate,
         RedisKeys.writePending,
         ...nightKeys,
+        this.configService.getOrThrow<string>('REDIS_STORE_ID'),
       )) as number[];
 
       return result.map((value) => value === 1);
@@ -51,9 +60,11 @@ export class AvailabilityService {
   }
 
   async checkAvailability(id: string, query: DateRangeWithGuests) {
+    const epoch = await this.catalogStateService.readEpoch();
     const offer = await this.offersService.getOffer(id);
 
     if (!offer) {
+      await this.catalogStateService.assertEpoch(epoch);
       throw new NotFoundException('Apartman ne postoji.');
     }
 
@@ -86,6 +97,8 @@ export class AvailabilityService {
       free: freeNights[index],
     }));
 
+    await this.catalogStateService.assertEpoch(epoch);
+
     return {
       available:
         query.guests <= offer.capacity && freeNights.every((free) => free),
@@ -97,9 +110,11 @@ export class AvailabilityService {
   }
 
   async findCandidates(query: SearchQuery): Promise<Candidate[]> {
+    const epoch = await this.catalogStateService.readEpoch();
     const candidates = await this.offersService.findIndexedCandidates(query);
 
     if (candidates.length === 0) {
+      await this.catalogStateService.assertEpoch(epoch);
       return [];
     }
 
@@ -149,6 +164,8 @@ export class AvailabilityService {
       }
     }
 
+    await this.catalogStateService.assertEpoch(epoch);
+
     return result;
   }
 
@@ -169,6 +186,45 @@ export class AvailabilityService {
       return result.map((value) => (value === '' ? null : value));
     } catch {
       throw new ServiceUnavailableException('Kalendar trenutno nije dostupan.');
+    }
+  }
+
+  async assertNoActiveNights(id: string, token: string): Promise<void> {
+    const redis = this.redisService.getClient();
+
+    let result: number;
+
+    try {
+      const offer = await this.offersService.getOffer(id);
+
+      if (!offer) {
+        throw new Error('Missing offer in Redis');
+      }
+
+      const nights = listBookingHorizonNights(offer.zone);
+
+      const keys = nights.map((date) => RedisKeys.night(id, date));
+
+      result = (await redis.eval(
+        CHECK_ACTIVE_NIGHTS_SCRIPT,
+        keys.length + 3,
+        RedisKeys.storeId,
+        RedisKeys.catalogGate,
+        RedisKeys.writePending,
+        ...keys,
+        this.configService.getOrThrow<string>('REDIS_STORE_ID'),
+        token,
+      )) as number;
+    } catch {
+      throw new ServiceUnavailableException(
+        'Provera aktivnih termina nije moguća.',
+      );
+    }
+
+    if (result === 1) {
+      throw new ConflictException(
+        'Smeštaj ima aktivne rezervacije, zadržavanja ili blokade.',
+      );
     }
   }
 }

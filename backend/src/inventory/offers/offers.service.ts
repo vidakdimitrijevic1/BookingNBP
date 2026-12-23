@@ -1,37 +1,73 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { RedisService } from '../../redis/redis.service';
 import { RedisKeys } from '../redis-keys';
 import type { Offer, Candidate, SearchQuery } from '../../common/contracts';
+import { ConfigService } from '@nestjs/config';
 
 import {
   FIND_INDEXED_CANDIDATES_SCRIPT,
   UPSERT_OFFER_SCRIPT,
+  REMOVE_OFFER_SCRIPT,
 } from './offers.scripts';
 
 @Injectable()
 export class OffersService {
-  constructor(private readonly redisService: RedisService) {}
+  constructor(
+    private readonly redisService: RedisService,
+    private readonly configService: ConfigService,
+  ) {}
 
-  async upsertOffer(offer: Offer): Promise<void> {
+  async upsertOffer(offer: Offer, token: string): Promise<void> {
     const redis = this.redisService.getClient();
 
-    await redis.eval(
-      UPSERT_OFFER_SCRIPT,
-      4,
-      RedisKeys.item(offer.id),
-      RedisKeys.city(offer.cityId),
-      RedisKeys.price,
-      RedisKeys.capacity,
-      offer.id,
-      offer.cityId,
-      offer.hostId,
-      offer.name,
-      offer.priceCents,
-      offer.capacity,
-      offer.zone,
-      offer.version,
-      RedisKeys.city(''),
-    );
+    try {
+      if (
+        !offer.id ||
+        !offer.cityId ||
+        !offer.hostId ||
+        !offer.name ||
+        !offer.zone ||
+        !Number.isSafeInteger(offer.priceCents) ||
+        offer.priceCents < 1 ||
+        !Number.isSafeInteger(offer.capacity) ||
+        offer.capacity < 1 ||
+        !Number.isSafeInteger(offer.version) ||
+        offer.version < 1
+      ) {
+        throw new Error('Invalid offer');
+      }
+
+      const oldOffer = await this.getOffer(offer.id);
+
+      await redis.eval(
+        UPSERT_OFFER_SCRIPT,
+        9,
+        RedisKeys.storeId,
+        RedisKeys.catalogGate,
+        RedisKeys.writePending,
+        RedisKeys.catalogEpoch,
+        RedisKeys.item(offer.id),
+        RedisKeys.city(oldOffer?.cityId ?? offer.cityId),
+        RedisKeys.city(offer.cityId),
+        RedisKeys.price,
+        RedisKeys.capacity,
+        this.configService.getOrThrow<string>('REDIS_STORE_ID'),
+        token,
+        offer.id,
+        offer.cityId,
+        offer.hostId,
+        offer.name,
+        offer.priceCents,
+        offer.capacity,
+        offer.zone,
+        offer.version,
+        oldOffer?.cityId ?? '',
+      );
+    } catch {
+      throw new ServiceUnavailableException(
+        'Ažuriranje Redis ponude nije uspelo.',
+      );
+    }
   }
 
   async getOffer(id: string): Promise<Offer | null> {
@@ -71,31 +107,6 @@ export class OffersService {
     }
 
     return offer;
-  }
-
-  async removeOffer(id: string): Promise<boolean> {
-    const redis = this.redisService.getClient();
-
-    const offer = await this.getOffer(id);
-
-    if (!offer) {
-      return false;
-    }
-
-    const transaction = redis.multi();
-
-    transaction.del(RedisKeys.item(id));
-    transaction.srem(RedisKeys.city(offer.cityId), id);
-    transaction.zrem(RedisKeys.price, id);
-    transaction.zrem(RedisKeys.capacity, id);
-
-    const results = await transaction.exec();
-
-    if (!results || results.some(([error]) => error)) {
-      throw new Error('Redis offer removal failed');
-    }
-
-    return true;
   }
 
   async findIndexedCandidates(
@@ -143,5 +154,41 @@ export class OffersService {
     });
 
     return candidates;
+  }
+
+  async removeOffer(id: string, token: string): Promise<boolean> {
+    const redis = this.redisService.getClient();
+
+    try {
+      const offer = await this.getOffer(id);
+
+      if (!offer) {
+        throw new Error('Missing offer in Redis');
+      }
+
+      const result = await redis.eval(
+        REMOVE_OFFER_SCRIPT,
+        8,
+        RedisKeys.storeId,
+        RedisKeys.catalogGate,
+        RedisKeys.writePending,
+        RedisKeys.catalogEpoch,
+        RedisKeys.item(id),
+        RedisKeys.city(offer.cityId),
+        RedisKeys.price,
+        RedisKeys.capacity,
+        this.configService.getOrThrow<string>('REDIS_STORE_ID'),
+        token,
+        id,
+        offer.cityId,
+        offer.version,
+      );
+
+      return result === 1;
+    } catch {
+      throw new ServiceUnavailableException(
+        'Uklanjanje Redis ponude nije uspelo.',
+      );
+    }
   }
 }
