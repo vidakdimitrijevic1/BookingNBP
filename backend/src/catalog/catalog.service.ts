@@ -36,7 +36,7 @@ const AMENITY_RECORD = `amenity {
 }`;
 
 @Injectable()
-export class CatalogRepository {
+export class CatalogService {
   constructor(private readonly neo4jService: Neo4jService) {}
 
   async listCities(): Promise<CityRecord[]> {
@@ -161,7 +161,9 @@ export class CatalogRepository {
         ORDER BY item.name, item.id
       `);
 
-      return result.records.map((record) => record.get('item') as AmenityRecord);
+      return result.records.map(
+        (record) => record.get('item') as AmenityRecord,
+      );
     } finally {
       await session.close();
     }
@@ -255,10 +257,9 @@ export class CatalogRepository {
           });
         }
 
-        await tx.run(
-          'MATCH (amenity:Amenity {id: $id}) DELETE amenity',
-          { id },
-        );
+        await tx.run('MATCH (amenity:Amenity {id: $id}) DELETE amenity', {
+          id,
+        });
       },
       'amenity',
     );
@@ -377,7 +378,8 @@ export class CatalogRepository {
     if (city.get('version') !== expectedVersion) {
       throw new ConflictException({
         code: 'STALE_VERSION',
-        message: 'Podaci o gradu su u međuvremenu promenjeni. Osveži podatke i pokušaj ponovo.',
+        message:
+          'Podaci o gradu su u međuvremenu promenjeni. Osveži podatke i pokušaj ponovo.',
       });
     }
 
@@ -415,7 +417,8 @@ export class CatalogRepository {
     if (amenity.get('version') !== expectedVersion) {
       throw new ConflictException({
         code: 'STALE_VERSION',
-        message: 'Podaci o sadržaju su u međuvremenu promenjeni. Osveži podatke i pokušaj ponovo.',
+        message:
+          'Podaci o sadržaju su u međuvremenu promenjeni. Osveži podatke i pokušaj ponovo.',
       });
     }
 
