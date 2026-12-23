@@ -59,3 +59,23 @@ export interface Page<T> {
   size: number;
   total: number;
 }
+
+export interface SearchCard {
+  id: UUID;
+  name: string;
+  city: {
+    id: UUID;
+    name: string;
+  };
+  priceCents: number;
+  capacity: number;
+  imageKey: string | null;
+  amenities: Array<{
+    id: UUID;
+    name: string;
+  }>;
+  version: number;
+  nights: number;
+  totalCents: number;
+  nearestMeters?: number;
+}
