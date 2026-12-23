@@ -24,6 +24,7 @@ import { OffersService } from './offers/offers.service';
 import { AvailabilityService } from './availability/availability.service';
 import { BlocksService } from './blocks/blocks.service';
 import { BookingInventoryService } from './bookings/booking-inventory.service';
+import { CatalogStateService } from './catalog-state/catalog-state.service';
 
 @Injectable()
 export class InventoryService {
@@ -32,18 +33,19 @@ export class InventoryService {
     private readonly availabilityService: AvailabilityService,
     private readonly blocksService: BlocksService,
     private readonly bookingInventoryService: BookingInventoryService,
+    private readonly catalogStateService: CatalogStateService,
   ) {}
 
-  upsertOffer(offer: Offer): Promise<void> {
-    return this.offersService.upsertOffer(offer);
+  upsertOffer(offer: Offer, token: string): Promise<void> {
+    return this.offersService.upsertOffer(offer, token);
   }
 
   getOffer(id: string): Promise<Offer | null> {
     return this.offersService.getOffer(id);
   }
 
-  removeOffer(id: string): Promise<boolean> {
-    return this.offersService.removeOffer(id);
+  removeOffer(id: string, token: string): Promise<boolean> {
+    return this.offersService.removeOffer(id, token);
   }
 
   findIndexedCandidates(
@@ -129,5 +131,29 @@ export class InventoryService {
     query: BookingListQuery = {},
   ): Promise<Page<Booking>> {
     return this.bookingInventoryService.listGuestBookings(actor, query);
+  }
+
+  readCatalogEpoch(): Promise<string> {
+    return this.catalogStateService.readEpoch();
+  }
+
+  assertCatalogEpoch(epoch: string): Promise<void> {
+    return this.catalogStateService.assertEpoch(epoch);
+  }
+
+  acquireCatalogGate(operation: string, resourceId: string): Promise<string> {
+    return this.catalogStateService.acquireGate(operation, resourceId);
+  }
+
+  abortCatalogGate(token: string): Promise<void> {
+    return this.catalogStateService.abortGate(token);
+  }
+
+  publishCatalogChange(token: string): Promise<string> {
+    return this.catalogStateService.publishCatalogChange(token);
+  }
+
+  assertNoActiveNights(id: string, token: string): Promise<void> {
+    return this.availabilityService.assertNoActiveNights(id, token);
   }
 }

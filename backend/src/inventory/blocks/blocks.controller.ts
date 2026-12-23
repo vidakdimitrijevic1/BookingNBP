@@ -23,7 +23,10 @@ import { Roles } from '../../auth/roles.decorator';
 
 import { BlockDatesDto, CreateBlockDto } from './block.dto';
 
-import { requireIdempotencyKey, requireVersion } from '../http-headers';
+import {
+  requireIdempotencyKey,
+  requireVersion,
+} from '../../common/http-headers';
 
 import { BlocksService } from './blocks.service';
 

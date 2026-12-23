@@ -140,3 +140,15 @@ export function isBeforeArrivalDay(
 
   return localDate(timeZone, now) < arrival;
 }
+
+export function listBookingHorizonNights(
+  timeZone: string,
+  now = new Date(),
+): DateOnly[] {
+  const today = localDate(timeZone, now);
+
+  return listNights({
+    from: today,
+    to: addCalendarDays(today, BOOKING_HORIZON_DAYS),
+  });
+}

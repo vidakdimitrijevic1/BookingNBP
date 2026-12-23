@@ -8,18 +8,18 @@ import { randomUUID } from 'node:crypto';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
 import { Neo4jService } from '../neo4j/neo4j.service';
 
-interface CityInput {
+export interface CityInput {
   name: string;
   countryCode: string;
   zone: string;
 }
 
-interface CityRecord extends CityInput {
+export interface CityRecord extends CityInput {
   id: string;
   version: number;
 }
 
-interface AmenityRecord {
+export interface AmenityRecord {
   id: string;
   name: string;
   version: number;
