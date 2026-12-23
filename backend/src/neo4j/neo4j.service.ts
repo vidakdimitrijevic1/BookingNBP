@@ -41,6 +41,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     await this.driver.verifyConnectivity();
     
     
+
   }
   
 
@@ -168,6 +169,67 @@ async getAccommodationDetail(id: string): Promise<AccommodationDetail | null> {
   }
 }
 
+async findSimilarAccommodations(
+  id: string,
+  candidateIds?: string[],
+): Promise<Array<{
+  id: string;
+  name: string;
+  score: number;
+  sharedAmenities: string[];
+  sharedAttractions: string[];
+}>> {
+  const session = this.getDriver().session({
+    defaultAccessMode: neo4j.session.READ,
+  });
+
+  try {
+    const result = await session.run(
+      `
+      MATCH (original:Accommodation {id: $id})-[:LOCATED_IN]->(city:City)
+      MATCH (candidate:Accommodation)-[:LOCATED_IN]->(city)
+      WHERE candidate.id <> original.id
+        AND ($candidateIds IS NULL OR candidate.id IN $candidateIds)
+
+      WITH candidate,
+           abs(original.priceCents - candidate.priceCents) AS priceDifference,
+           COLLECT {
+             MATCH (original)-[:HAS_AMENITY]->(amenity:Amenity)
+                   <-[:HAS_AMENITY]-(candidate)
+             WITH DISTINCT amenity
+             RETURN amenity.name AS name ORDER BY name
+           } AS sharedAmenities,
+           COLLECT {
+             MATCH (original)-[first:NEAR]->(attraction:Attraction)
+                   <-[second:NEAR]-(candidate)
+             WHERE first.distanceMeters <= 1000 AND second.distanceMeters <= 1000
+             WITH DISTINCT attraction
+             RETURN attraction.name AS name ORDER BY name
+           } AS sharedAttractions
+
+      WITH candidate, priceDifference, sharedAmenities, sharedAttractions,
+           size(sharedAmenities) + 2 * size(sharedAttractions) AS score
+      WHERE score > 0
+      RETURN candidate.id AS id, candidate.name AS name,
+             toFloat(score) AS score, sharedAmenities, sharedAttractions
+      ORDER BY score DESC, priceDifference ASC, id ASC
+      LIMIT 3
+      `,
+      { id, candidateIds: candidateIds ?? null },
+    );
+
+    return result.records.map((record) => ({
+      id: record.get('id'),
+      name: record.get('name'),
+      score: record.get('score'),
+      sharedAmenities: record.get('sharedAmenities'),
+      sharedAttractions: record.get('sharedAttractions'),
+    }));
+  } finally {
+    await session.close();
+  }
+}
+
 async filterApartmentsForSearch(
   params: Pick<
     SearchQuery,
@@ -220,7 +282,49 @@ async filterApartmentsForSearch(
     await session.close();
   }
 }
+async getCityCatalogStats(): Promise<Array<{
+  cityId: string;
+  cityName: string;
+  totalApartments: number;
+  amenities: Array<{ id: string; name: string; apartmentCount: number }>;
+}>> {
+  const session = this.getDriver().session({
+    defaultAccessMode: neo4j.session.READ,
+  });
 
+  try {
+    const result = await session.run(`
+      MATCH (city:City)
+      WHERE city.id IS NOT NULL
+      OPTIONAL MATCH (a:Accommodation)-[:LOCATED_IN]->(city)
+      WITH city, count(DISTINCT a) AS totalApartments
+
+      RETURN city.id AS cityId, city.name AS cityName,
+             toFloat(totalApartments) AS totalApartments,
+             COLLECT {
+               MATCH (a:Accommodation)-[:LOCATED_IN]->(city)
+               MATCH (a)-[:HAS_AMENITY]->(amenity:Amenity)
+               WITH amenity, count(DISTINCT a) AS apartmentCount
+               RETURN amenity {
+                 .id,
+                 .name,
+                 apartmentCount: toFloat(apartmentCount)
+               } AS item
+               ORDER BY item.name, item.id
+             } AS amenities
+      ORDER BY cityName, cityId
+    `);
+
+    return result.records.map((record) => ({
+      cityId: record.get('cityId'),
+      cityName: record.get('cityName'),
+      totalApartments: record.get('totalApartments'),
+      amenities: record.get('amenities'),
+    }));
+  } finally {
+    await session.close();
+  }
+}
   async filterApartmentsByAmenities(params: {
   cityId: string;
   candidateIds: string[];
