@@ -1,6 +1,6 @@
 # Booking NBP
 
-Studentski projekat iz predmeta Napredne baze podataka.
+Projekat iz predmeta Napredne baze podataka.
 
 Aplikacija omogućava pretragu i rezervaciju apartmana,
 upravljanje smeštajem i administraciju šifarnika.
