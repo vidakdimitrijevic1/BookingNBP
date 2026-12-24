@@ -96,3 +96,23 @@ export class SearchQueryDto {
   @Max(50)
   size?: number;
 }
+
+export class SimilarQueryDto {
+  @ApiPropertyOptional({ example: '2027-02-10' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2027-02-13' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  to?: string;
+
+  @ApiPropertyOptional({ example: 2 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  guests?: number;
+}

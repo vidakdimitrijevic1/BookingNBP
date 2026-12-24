@@ -3,6 +3,7 @@ import {
   HttpException,
   UnprocessableEntityException,
   ServiceUnavailableException,
+  NotFoundException,
 } from '@nestjs/common';
 
 import { InventoryService } from '../inventory/inventory.service';
@@ -10,6 +11,7 @@ import { CatalogService } from '../catalog/catalog.service';
 import { GraphService } from '../catalog/graph.service';
 import { listStayNights } from '../common/date-utils';
 import type { SearchQuery, SearchCard, Page } from '../common/contracts';
+import type { SimilarQueryDto } from './search.dto';
 
 @Injectable()
 export class SearchService {
@@ -142,5 +144,98 @@ export class SearchService {
 
       throw new ServiceUnavailableException('Pretraga trenutno nije dostupna.');
     }
+  }
+
+  async getAccommodationDetail(id: string) {
+    const epoch = await this.inventoryService.readCatalogEpoch();
+
+    const accommodation = await this.graphService.getAccommodationDetail(id);
+
+    await this.inventoryService.assertCatalogEpoch(epoch);
+
+    if (!accommodation) {
+      throw new NotFoundException('Apartman nije pronađen.');
+    }
+
+    return accommodation;
+  }
+
+  async getSimilarAccommodations(id: string, query: SimilarQueryDto) {
+    const epoch = await this.inventoryService.readCatalogEpoch();
+
+    const original = await this.graphService.getAccommodationDetail(id);
+
+    if (!original) {
+      throw new NotFoundException('Apartman nije pronađen.');
+    }
+
+    const { from, to, guests } = query;
+
+    let candidateIds: string[] | undefined;
+
+    if (from !== undefined || to !== undefined || guests !== undefined) {
+      if (from === undefined || to === undefined || guests === undefined) {
+        throw new UnprocessableEntityException(
+          'Potrebno je uneti oba datuma i broj gostiju.',
+        );
+      }
+
+      try {
+        listStayNights({ from, to }, original.city.zone);
+      } catch (error) {
+        if (error instanceof RangeError) {
+          throw new UnprocessableEntityException(error.message);
+        }
+
+        throw error;
+      }
+
+      const candidates = await this.inventoryService.findCandidates({
+        cityId: original.city.id,
+        from,
+        to,
+        guests,
+      });
+
+      candidateIds = candidates.map((candidate) => candidate.id);
+    }
+
+    const similar = await this.graphService.findSimilarAccommodations(
+      id,
+      candidateIds,
+    );
+
+    const items = await Promise.all(
+      similar.map(async (item) => {
+        const detail = await this.graphService.getAccommodationDetail(item.id);
+
+        if (!detail) {
+          throw new ServiceUnavailableException(
+            'Nedosledni podaci o apartmanu.',
+          );
+        }
+
+        return {
+          id: detail.id,
+          name: detail.name,
+          city: {
+            id: detail.city.id,
+            name: detail.city.name,
+          },
+          priceCents: detail.priceCents,
+          capacity: detail.capacity,
+          imageKey: detail.imageKey ?? null,
+          amenities: detail.amenities,
+          version: detail.version,
+          score: item.score,
+          sharedAmenities: item.sharedAmenities,
+          sharedAttractions: item.sharedAttractions,
+        };
+      }),
+    );
+
+    await this.inventoryService.assertCatalogEpoch(epoch);
+
+    return { items };
   }
 }

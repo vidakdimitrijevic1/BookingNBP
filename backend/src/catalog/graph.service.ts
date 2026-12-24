@@ -3,7 +3,7 @@ import neo4j from 'neo4j-driver';
 import type { SearchQuery } from '../common/contracts';
 import { Neo4jService } from '../neo4j/neo4j.service';
 
-interface AccommodationDetail {
+export interface AccommodationDetail {
   id: string;
   name: string;
   description: string;
