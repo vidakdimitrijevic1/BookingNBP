@@ -1,8 +1,15 @@
-import { Controller, Get, Query, ValidationPipe } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Query,
+  ValidationPipe,
+  Param,
+  ParseUUIDPipe,
+} from '@nestjs/common';
 
 import { ApiTags } from '@nestjs/swagger';
 import { SearchService } from './search.service';
-import { SearchQueryDto } from './search.dto';
+import { SearchQueryDto, SimilarQueryDto } from './search.dto';
 import { createValidationException } from '../common/api-errors';
 
 @ApiTags('Search')
@@ -21,5 +28,26 @@ export class SearchController {
     query: SearchQueryDto,
   ) {
     return this.searchService.search(query);
+  }
+
+  @Get(':id/similar')
+  getSimilarAccommodations(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        exceptionFactory: createValidationException,
+      }),
+    )
+    query: SimilarQueryDto,
+  ) {
+    return this.searchService.getSimilarAccommodations(id, query);
+  }
+
+  @Get(':id')
+  getAccommodationDetail(@Param('id', ParseUUIDPipe) id: string) {
+    return this.searchService.getAccommodationDetail(id);
   }
 }
