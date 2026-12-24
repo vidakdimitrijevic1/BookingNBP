@@ -2,11 +2,31 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  UnprocessableEntityException,
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
 import { Neo4jService } from '../neo4j/neo4j.service';
+
+import { isUUID } from 'class-validator';
+import {
+  nameProperties,
+  attractionProperties,
+  accommodationProperties,
+  type AttractionInput,
+  type AccommodationInput,
+} from './catalog-input';
+import {
+  CATEGORY,
+  ATTRACTION,
+  ACCOMMODATION,
+  lockNode,
+  connectAccommodation,
+  type CategoryRecord,
+  type AttractionRecord,
+  type AccommodationRecord,
+} from './catalog-queries';
 
 export interface CityInput {
   name: string;
@@ -265,6 +285,305 @@ export class CatalogService {
     );
   }
 
+  private async readItems<T>(
+    query: string,
+    params: Record<string, unknown> = {},
+  ): Promise<T[]> {
+    const session = this.neo4jService
+      .getDriver()
+      .session({ defaultAccessMode: neo4j.session.READ });
+    try {
+      const result = await session.run(query, params);
+      return result.records.map((row) => row.get('item') as T);
+    } finally {
+      await session.close();
+    }
+  }
+
+  listCategories() {
+    return this.readItems<CategoryRecord>(`
+      MATCH (n:AttractionCategory)
+      WHERE n.id IS NOT NULL
+      RETURN ${CATEGORY} AS item ORDER BY item.name, item.id
+    `);
+  }
+
+  async getCategory(id: string): Promise<CategoryRecord | null> {
+    const items = await this.readItems<CategoryRecord>(
+      `
+      MATCH (n:AttractionCategory {id: $id}) RETURN ${CATEGORY} AS item
+    `,
+      { id },
+    );
+    return items[0] ?? null;
+  }
+
+  createCategory(input: { name: string }) {
+    const props = nameProperties(input.name);
+    const id = randomUUID();
+    return this.writeCatalog(
+      'create',
+      async (tx) => {
+        const result = await tx.run(
+          `
+        CREATE (n:AttractionCategory {id: $id, version: 1})
+        SET n += $props
+        RETURN ${CATEGORY} AS item
+      `,
+          { id, props },
+        );
+        return result.records[0].get('item') as CategoryRecord;
+      },
+      'category',
+    );
+  }
+
+  updateCategory(id: string, version: number, input: { name: string }) {
+    this.validateVersion(version);
+    const props = nameProperties(input.name);
+    return this.writeCatalog(
+      'update',
+      async (tx) => {
+        await lockNode(tx, 'AttractionCategory', id, version);
+        const result = await tx.run(
+          `
+        MATCH (n:AttractionCategory {id: $id})
+        SET n += $props, n.version = n.version + 1
+        RETURN ${CATEGORY} AS item
+      `,
+          { id, props },
+        );
+        return result.records[0].get('item') as CategoryRecord;
+      },
+      'category',
+    );
+  }
+
+  deleteCategory(id: string, version: number) {
+    this.validateVersion(version);
+    return this.writeCatalog(
+      'delete',
+      async (tx) => {
+        const current = await lockNode(tx, 'AttractionCategory', id, version);
+        if (current.hasAttractions) {
+          throw new ConflictException({
+            code: 'IN_USE',
+            message: 'Kategorija još ima znamenitosti.',
+          });
+        }
+        await tx.run('MATCH (n:AttractionCategory {id: $id}) DELETE n', { id });
+      },
+      'category',
+    );
+  }
+
+  listAttractions(cityId?: string, categoryId?: string) {
+    return this.readItems<AttractionRecord>(
+      `
+      MATCH (n:Attraction)-[:LOCATED_IN]->(city:City)
+      MATCH (n)-[:BELONGS_TO]->(category:AttractionCategory)
+      WHERE n.id IS NOT NULL AND ($cityId IS NULL OR city.id = $cityId)
+        AND ($categoryId IS NULL OR category.id = $categoryId)
+      RETURN ${ATTRACTION} AS item ORDER BY item.name, item.id
+    `,
+      { cityId: cityId ?? null, categoryId: categoryId ?? null },
+    );
+  }
+
+  async getAttraction(id: string): Promise<AttractionRecord | null> {
+    const items = await this.readItems<AttractionRecord>(
+      `
+      MATCH (n:Attraction {id: $id})-[:LOCATED_IN]->(city:City)
+      MATCH (n)-[:BELONGS_TO]->(category:AttractionCategory)
+      RETURN ${ATTRACTION} AS item
+    `,
+      { id },
+    );
+    return items[0] ?? null;
+  }
+
+  createAttraction(input: AttractionInput) {
+    const id = randomUUID();
+    return this.writeCatalog(
+      'create',
+      async (tx) => {
+        await tx.run('CREATE (:Attraction {id: $id, version: 1})', { id });
+        return this.saveAttraction(tx, id, input);
+      },
+      'attraction',
+    );
+  }
+
+  updateAttraction(id: string, version: number, input: AttractionInput) {
+    this.validateVersion(version);
+    return this.writeCatalog(
+      'update',
+      async (tx) => {
+        const current = await lockNode(tx, 'Attraction', id, version);
+        if (current.hasApartments && current.cityId !== input.cityId) {
+          throw new ConflictException({
+            code: 'IN_USE',
+            message: 'Pre promene grada ukloni veze sa apartmanima.',
+          });
+        }
+        await tx.run(
+          `
+        MATCH (n:Attraction {id: $id})
+        SET n.version = n.version + 1
+        WITH n
+        OPTIONAL MATCH (n)-[r:LOCATED_IN|BELONGS_TO]->()
+        DELETE r
+      `,
+          { id },
+        );
+        return this.saveAttraction(tx, id, input);
+      },
+      'attraction',
+    );
+  }
+
+  private async saveAttraction(
+    tx: ManagedTransaction,
+    id: string,
+    input: AttractionInput,
+  ) {
+    const props = attractionProperties(input);
+    const result = await tx.run(
+      `
+      MATCH (n:Attraction {id: $id}), (city:City {id: $cityId}),
+            (category:AttractionCategory {id: $categoryId})
+      SET n += $props, city.zoneLocked = true
+      CREATE (n)-[:LOCATED_IN]->(city)
+      CREATE (n)-[:BELONGS_TO]->(category)
+      RETURN ${ATTRACTION} AS item
+    `,
+      { id, props, cityId: input.cityId, categoryId: input.categoryId },
+    );
+    if (!result.records.length) {
+      throw new UnprocessableEntityException('Grad ili kategorija ne postoji.');
+    }
+    return result.records[0].get('item') as AttractionRecord;
+  }
+
+  deleteAttraction(id: string, version: number) {
+    this.validateVersion(version);
+    return this.writeCatalog(
+      'delete',
+      async (tx) => {
+        const current = await lockNode(tx, 'Attraction', id, version);
+        if (current.hasApartments) {
+          throw new ConflictException({
+            code: 'IN_USE',
+            message: 'Znamenitost je povezana sa apartmanima.',
+          });
+        }
+        await tx.run(
+          `
+        MATCH (n:Attraction {id: $id})
+        OPTIONAL MATCH (n)-[r:LOCATED_IN|BELONGS_TO]->()
+        DELETE r WITH DISTINCT n DELETE n
+      `,
+          { id },
+        );
+      },
+      'attraction',
+    );
+  }
+
+  listHostAccommodations(hostId: string) {
+    return this.readItems<AccommodationRecord>(
+      `
+      MATCH (n:Accommodation {hostId: $hostId})-[:LOCATED_IN]->(city:City)
+      RETURN ${ACCOMMODATION} AS item ORDER BY item.name, item.id
+    `,
+      { hostId },
+    );
+  }
+
+  async getOwnedAccommodation(
+    id: string,
+    hostId: string,
+  ): Promise<AccommodationRecord | null> {
+    const items = await this.readItems<AccommodationRecord>(
+      `
+      MATCH (n:Accommodation {id: $id, hostId: $hostId})-[:LOCATED_IN]->(city:City)
+      RETURN ${ACCOMMODATION} AS item
+    `,
+      { id, hostId },
+    );
+    return items[0] ?? null;
+  }
+
+  createAccommodation(id: string, hostId: string, input: AccommodationInput) {
+    if (!isUUID(id) || !hostId?.trim())
+      throw new BadRequestException('Neispravan ID apartmana ili domaćina.');
+    const props = accommodationProperties(input);
+    return this.writeCatalog(
+      'create',
+      async (tx) => {
+        await tx.run(
+          `
+        CREATE (n:Accommodation {id: $id, hostId: $hostId, version: 1})
+        SET n += $props
+      `,
+          { id, hostId, props },
+        );
+        return connectAccommodation(tx, id, input);
+      },
+      'accommodation',
+    );
+  }
+
+  updateAccommodation(
+    id: string,
+    hostId: string,
+    version: number,
+    input: AccommodationInput,
+  ) {
+    this.validateVersion(version);
+    if (!hostId?.trim()) throw new BadRequestException('Nedostaje domaćin.');
+    const props = accommodationProperties(input);
+    return this.writeCatalog(
+      'update',
+      async (tx) => {
+        await lockNode(tx, 'Accommodation', id, version, hostId);
+        // Iz forme stiže ceo spisak, pa stare veze mogu da sklonim.
+        await tx.run(
+          `
+        MATCH (n:Accommodation {id: $id})
+        SET n += $props, n.version = n.version + 1
+        WITH n
+        OPTIONAL MATCH (n)-[r:LOCATED_IN|HAS_AMENITY|NEAR]->()
+        DELETE r
+      `,
+          { id, props },
+        );
+        return connectAccommodation(tx, id, input);
+      },
+      'accommodation',
+    );
+  }
+
+  deleteAccommodation(id: string, hostId: string, version: number) {
+    this.validateVersion(version);
+    if (!hostId?.trim()) throw new BadRequestException('Nedostaje domaćin.');
+    return this.writeCatalog(
+      'delete',
+      async (tx) => {
+        await lockNode(tx, 'Accommodation', id, version, hostId);
+        await tx.run(
+          `
+        MATCH (n:Accommodation {id: $id})
+        OPTIONAL MATCH (n)-[r:LOCATED_IN|HAS_AMENITY|NEAR]->()
+        DELETE r WITH DISTINCT n DELETE n
+      `,
+          { id },
+        );
+      },
+      'accommodation',
+    );
+  }
+
   private cityProperties(input: CityInput): CityInput & { nameKey: string } {
     if (
       typeof input !== 'object' ||
@@ -428,7 +747,8 @@ export class CatalogService {
   private async writeCatalog<T>(
     operation: 'create' | 'update' | 'delete',
     work: (tx: ManagedTransaction) => Promise<T>,
-    resource: 'city' | 'amenity' = 'city',
+    resource:
+      'city' | 'amenity' | 'category' | 'attraction' | 'accommodation' = 'city',
   ): Promise<T> {
     const session = this.neo4jService.getDriver().session();
 
@@ -440,15 +760,20 @@ export class CatalogService {
           ? error.code
           : undefined;
 
-      const isCity = resource === 'city';
+      const names = {
+        city: 'Grad',
+        amenity: 'Sadržaj',
+        category: 'Kategorija',
+        attraction: 'Znamenitost',
+        accommodation: 'Apartman',
+      };
+      const name = names[resource];
 
       if (
         operation !== 'create' &&
         code === 'Neo.ClientError.Statement.EntityNotFound'
       ) {
-        throw new NotFoundException(
-          isCity ? 'Grad nije pronađen.' : 'Sadržaj nije pronađen.',
-        );
+        throw new NotFoundException(name + ' više ne postoji.');
       }
 
       if (
@@ -458,17 +783,18 @@ export class CatalogService {
         if (operation === 'delete') {
           throw new ConflictException({
             code: 'IN_USE',
-            message: isCity
-              ? 'Grad ne može da se obriše jer je i dalje u upotrebi.'
-              : 'Sadržaj ne može da se obriše jer je i dalje u upotrebi.',
+            message: name + ' je i dalje u upotrebi.',
           });
         }
 
-        throw new ConflictException(
-          isCity
-            ? 'U ovoj državi već postoji grad sa tim nazivom.'
-            : 'Sadržaj sa tim nazivom već postoji.',
-        );
+        const duplicate = {
+          city: 'U ovoj državi već postoji grad sa tim nazivom.',
+          amenity: 'Sadržaj sa tim nazivom već postoji.',
+          category: 'Kategorija sa tim nazivom već postoji.',
+          attraction: 'U ovom gradu već postoji znamenitost sa tim nazivom.',
+          accommodation: 'Apartman sa tim ID-jem već postoji.',
+        };
+        throw new ConflictException(duplicate[resource]);
       }
 
       throw error;
